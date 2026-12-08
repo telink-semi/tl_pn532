@@ -1,0 +1,61 @@
+#
+# Copyright (c) 2026 Telink Semiconductor
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+
+config PN532
+	bool "PN532 NFC controller support"
+	select I2C
+	select GPIO
+	depends on DT_HAS_PN532_ENABLED
+	help
+		This option sets PN532 NFC controller support.
+
+if PN532
+
+choice
+	prompt "PN532 log level"
+config PN532_LOG_LEVEL_ERR
+	bool "Error"
+config PN532_LOG_LEVEL_WRN
+	bool "Warning"
+config PN532_LOG_LEVEL_INF
+	bool "Information"
+config PN532_LOG_LEVEL_DBG
+	bool "Debug"
+endchoice
+
+config PN532_LOG_LEVEL
+	int
+	default 1 if PN532_LOG_LEVEL_ERR
+	default 2 if PN532_LOG_LEVEL_WRN
+	default 3 if PN532_LOG_LEVEL_INF
+	default 4 if PN532_LOG_LEVEL_DBG
+	default 0
+
+config PN532_MULTITHREAD_SUPPORT
+	bool "PN532 multithread support"
+	default y
+	help
+		This option sets PN532 multithread support.
+
+config PN532_WORKER_INIT_PRIO
+	int "PN532 reception worker init priority"
+	default 70
+	help
+		This option sets PN532 reception worker init priority.
+
+config PN532_WORKER_PRIORITY
+	int "PN532 reception worker priority"
+	default -1
+	help
+		This option sets PN532 reception worker priority.
+
+config PN532_WORKER_STACK_SIZE
+	int "PN532 reception worker stack size"
+	default 2048
+	help
+		This option sets PN532 reception worker stack size.
+
+endif # PN532
