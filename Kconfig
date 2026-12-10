@@ -34,12 +34,6 @@ config PN532_LOG_LEVEL
 	default 4 if PN532_LOG_LEVEL_DBG
 	default 0
 
-config PN532_MULTITHREAD_SUPPORT
-	bool "PN532 multithread support"
-	default y
-	help
-		This option sets PN532 multithread support.
-
 config PN532_WORKER_INIT_PRIO
 	int "PN532 reception worker init priority"
 	default 70

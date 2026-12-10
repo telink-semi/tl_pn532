@@ -19,3 +19,9 @@ properties:
   isr-port-pin:
     type: int
     required: true
+  rst-port:
+    type: phandle
+    required: true
+  rst-port-pin:
+    type: int
+    required: true
