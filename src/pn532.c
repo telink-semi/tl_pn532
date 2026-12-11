@@ -24,7 +24,7 @@ static inline int pn532_receive_frame(struct pn532_data *data, void *frame, size
 static inline int pn532_wait_ready(struct pn532_data *data, uint32_t timeout_ms);
 static inline int pn532_read_ack(struct pn532_data *data);
 static inline int pn532_send_command(struct pn532_data *data, const void *cmd, size_t cmd_len,
-				     uint32_t timeout_ms);
+				     uint32_t timeout_ms, bool post_ack_wait);
 
 static void pn532_isr_handler(const struct device *port, struct gpio_callback *cb,
 			      gpio_port_pins_t pins);
@@ -73,34 +73,33 @@ int pn532_probe(struct pn532_data *data)
 	do {
 		LOG_DBG("%s %s", pn532_module_name, __func__);
 
-		uint8_t cmd_get_fw_ver[1] = {0x02};
-		uint8_t fw_ver[5];
+		static const uint8_t cmd_getfirmwareversion[] = {0x02};
+		uint8_t rsp_getfirmwareversion[5];
 
-		result = pn532_send_command(data, cmd_get_fw_ver, sizeof(cmd_get_fw_ver), 100);
+		result = pn532_send_command(data, cmd_getfirmwareversion,
+					    sizeof(cmd_getfirmwareversion), 100, true);
 		if (result < 0) {
-			LOG_ERR("%s send command fw version failed %d", pn532_module_name, result);
+			LOG_ERR("%s send command getfirmwareversion failed %d", pn532_module_name,
+				result);
 			break;
 		}
-		result = pn532_receive_frame(data, fw_ver, sizeof(fw_ver));
-		if (result != sizeof(fw_ver)) {
-			LOG_ERR("%s response fw version length failed %d", pn532_module_name,
+		result = pn532_receive_frame(data, rsp_getfirmwareversion,
+					     sizeof(rsp_getfirmwareversion));
+		if (result != sizeof(rsp_getfirmwareversion) || rsp_getfirmwareversion[0] != 0x03) {
+			LOG_ERR("%s response getfirmwareversion failed %d", pn532_module_name,
 				result);
 			result = -EBADMSG;
 			break;
 		}
-		if (fw_ver[0] != 0x03) {
-			LOG_ERR("%s response fw version failed", pn532_module_name);
-			result = -EBADMSG;
-			break;
-		}
-		if (fw_ver[1] != 0x32) {
-			LOG_ERR("%s invalid ic %02x", pn532_module_name, fw_ver[1]);
-			result = -EBADMSG;
+		if (rsp_getfirmwareversion[1] != 0x32) {
+			LOG_ERR("%s invalid ic %02x", pn532_module_name, rsp_getfirmwareversion[1]);
+			result = -ENXIO;
 			break;
 		}
 		result = 0;
-		LOG_DBG("%s fw version: %u.%u support: 0x%02x", pn532_module_name, fw_ver[2],
-			fw_ver[3], fw_ver[4]);
+		LOG_INF("%s fw version: %u.%u support: 0x%02x", pn532_module_name,
+			rsp_getfirmwareversion[2], rsp_getfirmwareversion[3],
+			rsp_getfirmwareversion[4]);
 	} while (0);
 	(void)k_mutex_unlock(&data->protector);
 
@@ -152,7 +151,48 @@ int pn532_init(struct pn532_data *data)
 			LOG_ERR("%s probe failed %d", pn532_module_name, result);
 			break;
 		}
-		/* TODO: pn232 i2c init commands */
+
+		static const uint8_t cmd_samconfiguration[] = {0x14, 0x01, 0x00, 0x01};
+		uint8_t rsp_samconfiguration[1];
+
+		result = pn532_send_command(data, cmd_samconfiguration,
+					    sizeof(cmd_samconfiguration), 100, true);
+		if (result < 0) {
+			LOG_ERR("%s send command samconfiguration failed %d", pn532_module_name,
+				result);
+			break;
+		}
+		result = pn532_receive_frame(data, rsp_samconfiguration,
+					     sizeof(rsp_samconfiguration));
+		if (result != sizeof(rsp_samconfiguration) || rsp_samconfiguration[0] != 0x15) {
+			LOG_ERR("%s response samconfiguration failed %d", pn532_module_name,
+				result);
+			result = -EBADMSG;
+			break;
+		}
+
+		static const uint8_t cmd_tginitastarget[] = {
+			0x8C,             /* TgInitAsTarget */
+			0x05,             /* PICC only (0x01) | ISO14443-4 (0x04) */
+			0x04, 0x00,       /* SENS_RES (ATQA) */
+			0x74, 0x6c, 0x6b, /* NFCID1t (3 bytes -> UID 08 74 6c 6b) */
+			0x20,             /* SEL_RES (SAK = 0x20 -> ISO-DEP / 14443-4) */
+			/* [8..25] FeliCa params (18 bytes) */
+			0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+			0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+			/* [26..35] NFCID3t (10 bytes) */
+			0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+			0x00, /* [36] LenGt = 0 */
+			0x00  /* [37] LenTk = 0 */
+		};
+
+		result = pn532_send_command(data, cmd_tginitastarget, sizeof(cmd_tginitastarget),
+					    100, false);
+		if (result < 0) {
+			LOG_ERR("%s send command tginitastarget failed %d", pn532_module_name,
+				result);
+			break;
+		}
 		data->event_handler = NULL;
 		data->event_ctx = NULL;
 		k_work_init(&data->isr_work, pn532_isr_work_handler);
@@ -329,7 +369,7 @@ static inline int pn532_receive_frame(struct pn532_data *data, void *frame, size
 		}
 		if (!(data->buf[0] & 0x1)) {
 			LOG_ERR("%s response not ready", pn532_module_name);
-			result = EBUSY;
+			result = -EBUSY;
 			break;
 		}
 		if (data->buf[1] != 0x00 || data->buf[2] != 0x00 || data->buf[3] != 0xff) {
@@ -356,7 +396,7 @@ static inline int pn532_receive_frame(struct pn532_data *data, void *frame, size
 			}
 			break;
 		} else if (data->buf[4] == 0xff && data->buf[5] == 0xff) { /* extended frame */
-			if (!((data->buf[6] + data->buf[7] + data->buf[8]) & 0xff)) {
+			if ((data->buf[6] + data->buf[7] + data->buf[8]) & 0xff) {
 				LOG_ERR("%s invalid extended frame", pn532_module_name);
 				result = -EBADMSG;
 				break;
@@ -456,7 +496,7 @@ static inline int pn532_read_ack(struct pn532_data *data)
 }
 
 static inline int pn532_send_command(struct pn532_data *data, const void *cmd, size_t cmd_len,
-				     uint32_t timeout_ms)
+				     uint32_t timeout_ms, bool post_ack_wait)
 {
 	int result;
 
@@ -474,6 +514,9 @@ static inline int pn532_send_command(struct pn532_data *data, const void *cmd, s
 		result = pn532_read_ack(data);
 		if (result) {
 			LOG_ERR("%s wait command failed %d", pn532_module_name, result);
+			break;
+		}
+		if (!post_ack_wait) {
 			break;
 		}
 		result = pn532_wait_ready(data, timeout_ms);
@@ -503,10 +546,25 @@ static void pn532_isr_handler(const struct device *port, struct gpio_callback *c
 static void pn532_isr_work_handler(struct k_work *item)
 {
 	struct pn532_data *data = CONTAINER_OF(item, struct pn532_data, isr_work);
+	int result;
 
 	/* LOG_DBG("%s %s", pn532_module_name, __func__); */
 	(void)k_mutex_lock(&data->protector, K_FOREVER);
-	/* TODO: pn232 i2c handle isr commands */
+	do {
+		uint8_t income[PN532_MAX_PAYLOAD_SIZE];
+
+		result = pn532_receive_frame(data, income, sizeof(income));
+		if (result < 0) {
+			LOG_ERR("%s read frame failed %d", pn532_module_name, result);
+			break;
+		}
+		switch (income[0]) {
+
+		default:
+			LOG_HEXDUMP_WRN(income, result, STRINGIFY(MODULE_NAME) " unhandled income");
+			break;
+		}
+	} while (0);
 	(void)k_mutex_unlock(&data->protector);
 }
 
