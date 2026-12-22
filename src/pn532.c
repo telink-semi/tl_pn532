@@ -429,7 +429,7 @@ static inline int pn532_receive_frame(struct pn532_data *data, void *frame, size
 			result = -EBADMSG;
 			break;
 		}
-		if (data->buf[tfi_offset] != 0xd5) {
+		if (data->buf[tfi_offset] != 0xd5 && data->buf[tfi_offset] != 0x7f) {
 			LOG_ERR("%s invalid pn532 frame identifier", pn532_module_name);
 			result = -EBADMSG;
 			break;
@@ -441,7 +441,7 @@ static inline int pn532_receive_frame(struct pn532_data *data, void *frame, size
 		}
 
 		uint8_t *dst = (uint8_t *)frame;
-		uint8_t checksum = 0xd5;
+		uint8_t checksum = data->buf[tfi_offset];
 
 		for (size_t i = 0; i < data_length - 1; ++i) {
 			dst[i] = data->buf[tfi_offset + 1 + i];
@@ -453,6 +453,9 @@ static inline int pn532_receive_frame(struct pn532_data *data, void *frame, size
 			break;
 		}
 		result = data_length - 1;
+		if (!result && data->buf[tfi_offset] == 0x7f) {
+			LOG_WRN("%s error response is received", pn532_module_name);
+		}
 	} while (0);
 
 	return result;
@@ -555,7 +558,7 @@ static inline int pn532_send_command(struct pn532_data *data, const void *cmd, s
 static inline int pn532_cmd_tginitastarget(struct pn532_data *data)
 {
 	static const uint8_t cmd_tginitastarget[] = {
-		0x8C,             /* TgInitAsTarget */
+		0x8c,             /* TgInitAsTarget */
 		0x05,             /* PICC only (0x01) | ISO14443-4 (0x04) */
 		0x04, 0x00,       /* SENS_RES (ATQA) */
 		0x74, 0x6c, 0x6b, /* NFCID1t (3 bytes -> UID 08 74 6c 6b) */
